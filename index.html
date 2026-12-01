@@ -700,6 +700,7 @@ function viewEmailObjednani(list) {
   const cekaDraft = [...new Set(cekaDraftRows.map((r) => r.zadost_draft_id))].map((d) => cekaDraftRows.filter((r) => r.zadost_draft_id === d));
   const sZadosti = list.filter((r) => r.zadost_thread_id && !(r.zadost_draft_id && !r.zadost_odeslano_at));
   const dat = (iso) => { const d = new Date(iso); return `${d.getDate()}.${d.getMonth() + 1}.`; };
+  const datCas = (iso) => { const d = new Date(iso); return `${d.getDate()}.${d.getMonth() + 1}. ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
   const bezData = Object.keys(OBJ_EMAIL).flatMap(nove).filter((r) => !r.datum_narozeni);
   return `<div class="card">
     <h2>Objednat e-mailem (bez volání)</h2>
@@ -713,7 +714,7 @@ function viewEmailObjednani(list) {
       ${S.upravaDraft === dr ? "" : `<div class="row" style="margin-top:8px;flex-wrap:nowrap"><button class="grow" data-act="zadostnahled" data-draft="${dr}">${nh ? "Skrýt náhled" : "👁 Náhled mailu"}</button><button class="grow" data-act="zadostupravit" data-draft="${dr}">✎ Upravit text</button></div>
       <button class="primary full" data-act="zadostodeslat" data-draft="${dr}" style="margin-top:8px">➤ Odeslat koncept</button>`}
       </div>`; }).join("")}
-    ${sZadosti.length ? `<div style="margin-top:12px"><small>Žádost e-mailem odeslána za: ${sZadosti.map((r) => `${esc(r.jmeno)} (${dat(r.zadost_at)})`).join(", ")}</small></div>
+    ${sZadosti.length ? `<div style="margin-top:12px"><small>Žádost e-mailem odeslána za: ${sZadosti.map((r) => `${esc(r.jmeno)} (${datCas(r.zadost_odeslano_at || r.zadost_at)})`).join(", ")}</small></div>
       <button class="full" data-act="odpovedmr" style="margin-top:8px">📥 Načíst odpověď recepce a vytáhnout termíny</button>` : ""}
   </div>`;
 }
