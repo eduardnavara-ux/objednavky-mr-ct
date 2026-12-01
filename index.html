@@ -1157,8 +1157,20 @@ app.addEventListener("click", async (e) => {
   if (act === "zadostuprzpet") { S.upravaDraft = null; render(); return; }
   if (act === "zadostuprulozit") {
     const dr = b.dataset.draft, t = document.getElementById("zadosttelo")?.value;
-    if (t != null && t !== S.nahledy[dr].telo) { S.nahledy[dr].telo = t; S.nahledy[dr].upraveno = true; }
-    S.upravaDraft = null; render(); return;
+    const nu = S.nahledy[dr];
+    if (t == null || t === nu.telo) { S.upravaDraft = null; render(); return; }
+    b.disabled = true; b.textContent = "Ukládám…";
+    const res = await volejGmail({ action: "upravit", maily: [{ klic: dr, draftId: dr, to: nu.to, predmet: nu.predmet, telo: t }] });
+    const v = res?.vysledky?.[0];
+    if (v?.ok) {
+      const nid = v.draftId || dr;
+      await sb.from("objednavky").update({ zadost_draft_id: nid, ...(v.threadId ? { zadost_thread_id: v.threadId } : {}) }).eq("zadost_draft_id", dr);
+      delete S.nahledy[dr]; S.nahledy[nid] = { to: nu.to, predmet: nu.predmet, telo: t };
+      S.upravaDraft = null; await nacti(); render(); toast("Koncept v Gmailu upraven"); return;
+    }
+    nu.telo = t; nu.upraveno = true; S.upravaDraft = null; render();
+    toast("Koncept v Gmailu se nepodařilo přepsat (" + (res?.error || v?.chyba || "chyba") + ") – odešle se upravená verze z aplikace");
+    return;
   }
   if (act === "zadostodeslat") {
     const dr = b.dataset.draft;
