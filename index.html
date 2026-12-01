@@ -696,7 +696,9 @@ function viewHovor() {
 function viewEmailObjednani(list) {
   const nove = (typ) => list.filter((r) => r.typ === typ && S.vybrano.has(r.id) && !r.zadost_at && r.zadanka_at);
   const bezZadanky = list.filter((r) => !r.zadost_at && !r.zadanka_at && (r.typ === "MR" || r.typ === "PET"));
-  const sZadosti = list.filter((r) => r.zadost_thread_id);
+  const cekaDraftRows = list.filter((r) => r.zadost_draft_id && !r.zadost_odeslano_at);
+  const cekaDraft = [...new Set(cekaDraftRows.map((r) => r.zadost_draft_id))].map((d) => cekaDraftRows.filter((r) => r.zadost_draft_id === d));
+  const sZadosti = list.filter((r) => r.zadost_thread_id && !(r.zadost_draft_id && !r.zadost_odeslano_at));
   const dat = (iso) => { const d = new Date(iso); return `${d.getDate()}.${d.getMonth() + 1}.`; };
   const bezData = Object.keys(OBJ_EMAIL).flatMap(nove).filter((r) => !r.datum_narozeni);
   return `<div class="card">
@@ -705,6 +707,11 @@ function viewEmailObjednani(list) {
     <small>Připraví koncept mailu se seznamem pacientů (MR → ${esc(OBJ_EMAIL.MR)}, PET → ${esc(OBJ_EMAIL.PET)}). Odpověď pak aplikace hlídá a termíny přiřadí sama.</small>
     ${bezData.length ? `<div class="warn">⚠︎ Bez data narození: ${bezData.map((r) => esc(r.jmeno)).join(", ")} – doplňte ve Frontě (✎).</div>` : ""}
     ${Object.keys(OBJ_EMAIL).filter((t) => t === "MR" || nove(t).length).map((t) => `<button class="primary full" data-act="zadost" data-v="${t}" ${nove(t).length ? "" : "disabled"} style="margin-top:10px">✉︎ Připravit mail pro ${OBJ_KOMU[t]} (${nove(t).length})</button>`).join("")}
+    ${cekaDraft.map((g) => { const dr = g[0].zadost_draft_id; const nh = (S.nahledy || {})[dr]; return `<div class="item" style="display:block;margin-top:12px;border:1px solid var(--line,#d0d7de);border-radius:10px;padding:10px">
+      <b>Koncept pro recepci v Gmailu – čeká na odeslání</b><br><small>${g.map((r) => esc(r.jmeno)).join(", ")}</small>
+      ${nh ? `<div class="mail-nahled"><small>Komu: ${esc(nh.to || "")}</small><pre class="mail"><b>${esc(nh.predmet)}</b>\n\n${esc(nh.telo)}</pre>${nh.zalozni ? `<small>Gmail skript zatím neumí načíst skutečný koncept.</small>` : ""}</div>` : ""}
+      <div class="row" style="margin-top:8px;flex-wrap:nowrap"><button class="grow" data-act="zadostnahled" data-draft="${dr}">${nh ? "Skrýt náhled" : "👁 Náhled mailu"}</button><button class="primary grow" data-act="zadostodeslat" data-draft="${dr}">➤ Odeslat koncept</button></div>
+      <button class="ghost" data-act="zadostrucne" data-draft="${dr}" style="margin-top:6px">✓ Odesláno ručně v Gmailu</button></div>`; }).join("")}
     ${sZadosti.length ? `<div style="margin-top:12px"><small>Žádost e-mailem odeslána za: ${sZadosti.map((r) => `${esc(r.jmeno)} (${dat(r.zadost_at)})`).join(", ")}</small></div>
       <button class="full" data-act="odpovedmr" style="margin-top:8px">📥 Načíst odpověď recepce a vytáhnout termíny</button>` : ""}
   </div>`;
@@ -1120,10 +1127,36 @@ app.addEventListener("click", async (e) => {
     if (res.error) { S.msg = { t: "err", m: "Koncept se nepodařilo vytvořit: " + res.error }; render(); return; }
     const v = (res.vysledky || [])[0];
     if (!v?.threadId) { S.msg = { t: "err", m: "Koncept je v Gmailu, ale Gmail skript je starší verze – načítání odpovědi nebude fungovat, dokud ho neaktualizujete." }; }
-    await sb.from("objednavky").update({ zadost_thread_id: v?.threadId || null, zadost_at: new Date().toISOString() }).in("id", rows.map((r) => r.id));
+    await sb.from("objednavky").update({ zadost_thread_id: v?.threadId || null, zadost_draft_id: v?.draftId || null, zadost_at: new Date().toISOString() }).in("id", rows.map((r) => r.id));
     await nacti(); render();
     if (v?.threadId) toast("Koncept je v Gmailu – zkontrolujte a odešlete");
     return;
+  }
+  if (act === "zadostnahled") {
+    const dr = b.dataset.draft; S.nahledy = S.nahledy || {};
+    if (S.nahledy[dr]) { delete S.nahledy[dr]; render(); return; }
+    b.disabled = true;
+    const res = await volejGmail({ action: "nahled", polozky: [{ draftId: dr }] });
+    const v = res?.vysledky?.[0];
+    if (v?.ok) S.nahledy[dr] = { to: v.to, predmet: v.predmet, telo: v.telo };
+    else { toast("Náhled se nepodařilo načíst" + (res?.error ? ": " + res.error : "")); render(); return; }
+    render(); return;
+  }
+  if (act === "zadostodeslat") {
+    const dr = b.dataset.draft;
+    if (!confirm("Odeslat žádost recepci?")) return;
+    b.disabled = true; b.textContent = "Odesílám…";
+    const res = await volejGmail({ action: "odeslat", maily: [{ klic: dr, draftId: dr }] });
+    const v = res?.vysledky?.[0];
+    if (res.error || !v?.odeslano) { b.disabled = false; b.textContent = "➤ Odeslat koncept"; toast("Odeslání selhalo: " + (res.error || v?.chyba || "neznámá chyba")); return; }
+    await sb.from("objednavky").update({ zadost_odeslano_at: new Date().toISOString(), ...(v.threadId ? { zadost_thread_id: v.threadId } : {}) }).eq("zadost_draft_id", dr);
+    if (S.nahledy) delete S.nahledy[dr];
+    await nacti(); render(); toast("Žádost odeslána recepci"); return;
+  }
+  if (act === "zadostrucne") {
+    const dr = b.dataset.draft;
+    await sb.from("objednavky").update({ zadost_odeslano_at: new Date().toISOString() }).eq("zadost_draft_id", dr);
+    await nacti(); render(); return;
   }
   if (act === "odpovedmr") {
     const ids = [...new Set(cekajici().map((r) => r.zadost_thread_id).filter(Boolean))];
