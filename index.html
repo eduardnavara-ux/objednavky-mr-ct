@@ -716,6 +716,7 @@ function viewEmailObjednani(list) {
       </div>`; }).join("")}
     ${sZadosti.length ? `<div style="margin-top:12px"><small>Žádost e-mailem odeslána za: ${sZadosti.map((r) => `${esc(r.jmeno)} (${datCas(r.zadost_odeslano_at || r.zadost_at)})`).join(", ")}</small></div>
       <button class="full" data-act="odpovedmr" style="margin-top:8px">📥 Načíst odpověď recepce a vytáhnout termíny</button>` : ""}
+    ${(() => { const ce = list.filter((r) => r.stav === "ceka" && r.typ !== "CT" && r.typ !== "NEU"); return ce.length ? `<div style="margin-top:14px"><b>Zadat termín ručně</b><small style="display:block">Když termín přišel jinou cestou (telefon, jiný mail).</small>${ce.map((r) => S.terminEdit === r.id ? terminEditor(r) : `<div class="item" style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="grow">${esc(r.jmeno)} · ${esc(r.vykon)}</span><button class="ghost" data-act="upravittermin" data-id="${r.id}">+ termín</button></div>`).join("")}</div>` : ""; })()}
   </div>`;
 }
 function cesky(n, a, b, c) { return n === 1 ? a : n >= 2 && n <= 4 ? b : c; }
@@ -1192,7 +1193,13 @@ app.addEventListener("click", async (e) => {
     const res = await volejGmail({ action: "vlakno", threadIds: ids });
     if (res.error) { S.msg = { t: "err", m: "Načtení odpovědi selhalo: " + res.error }; render(); return; }
     const vl = res.vysledky || [];
-    const odpovedi = vl.flatMap((x) => x.odpovedi || []);
+    let odpovedi = vl.flatMap((x) => x.odpovedi || []);
+    const pr = await volejGmail({ action: "prijate", hledani: { od: ["mr.homolka@fnmh.cz", "mrhomolka@fnmh.cz"], dni: 21 } });
+    if (!pr.error) {
+      const kl = (o) => `${o.od}|${o.datum}`; const videno = new Set(odpovedi.map(kl));
+      odpovedi = odpovedi.concat((pr.zpravy || []).filter((o) => !videno.has(kl(o)) && /\d{1,2}\.\s?\d{1,2}\./.test(o.text)));
+    } else if (!/starší verze|Neznámá akce/.test(pr.error)) toast("Hledání v doručené poště selhalo: " + pr.error);
+    odpovedi.sort((a, c) => new Date(a.datum) - new Date(c.datum));
     if (!odpovedi.length) {
       render();
       toast(vl.some((x) => x.odeslano) ? "Recepce zatím neodpověděla" : "Mail ještě nebyl odeslán – zkontrolujte koncepty v Gmailu");
@@ -1242,9 +1249,10 @@ app.addEventListener("click", async (e) => {
     if (m === "jine" && !mt) { toast("Doplňte místo"); return; }
     const x = S.rows.find((q) => q.id === b.dataset.id);
     if (x?.stav === "koncept" && !confirm("Koncept v Gmailu zůstane ve starém znění. Pokračovat?")) return;
-    const { error } = await sb.from("objednavky").update({ termin_datum: d, termin_cas: c, misto: m === "jine" ? mt : MISTA[m], poznamka_mail: (document.getElementById("epozn")?.value || "").trim() || null }).eq("id", b.dataset.id);
+    const nove = x?.stav === "ceka";
+    const { error } = await sb.from("objednavky").update({ ...(nove ? { stav: "objednano", objednano_at: new Date().toISOString() } : {}), termin_datum: d, termin_cas: c, misto: m === "jine" ? mt : MISTA[m], poznamka_mail: (document.getElementById("epozn")?.value || "").trim() || null }).eq("id", b.dataset.id);
     if (error) { toast("Uložení selhalo: " + error.message); return; }
-    S.terminEdit = null; await nacti(); render(); toast("Termín upraven"); return;
+    S.terminEdit = null; await nacti(); render(); toast(nove ? "Termín uložen – mail pacientovi připravíte v Termínech" : "Termín upraven"); return;
   }
   if (act === "zrusit") {
     if (!confirm("Zrušit tento termín? Zmizí ze seznamů (k změně data, času nebo místa použijte „upravit“).")) return;
